@@ -138,7 +138,7 @@ async function startBot() {
 
   // Initialize the central messaging router with whatever connected
   initMessaging(db, globalSock || null, telegramBot);
-  console.log("✅ Messaging router initialized. Telegram:", telegramBot ? "connected" : "disabled", "| WhatsApp:", globalSock ? "connected" : "disabled");
+  console.log("✅ Messaging router initialized. Telegram:", telegramBot ? "connected" : "disabled", "| WhatsApp:", globalSock ? "initializing" : "disabled");
 }
 
 app.get("/", () => "Welcome to Chulo Speednet");

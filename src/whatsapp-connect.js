@@ -1,6 +1,8 @@
 import makeWASocket, {
   useMultiFileAuthState,
   DisconnectReason,
+  fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
 } from "@whiskeysockets/baileys";
 
 import pino from "pino";
@@ -9,15 +11,34 @@ import qrcode from "qrcode-terminal";
 
 export async function connectToWhatsApp(onMessage, onReconnect, retryDelay = 5000) {
   const { state, saveCreds } = await useMultiFileAuthState("auth");
-
+  let version;
+  try {
+    const latest = await fetchLatestBaileysVersion();
+    if (latest.isLatest) {
+      version = latest.version;
+      console.log(`WhatsApp version (Baileys): ${version.join(".")}`);
+    }
+  } catch (err) {
+    console.warn("⚠️ Baileys version lookup failed:", err.message);
+  }
+  if (!version) {
+    const latest = await fetchLatestWaWebVersion();
+    version = latest.version;
+    console.log(`WhatsApp Web version: ${version.join(".")} | Latest: ${latest.isLatest}`);
+  }
 
   const sock = makeWASocket({
+    version,
     logger: pino({ level: "silent" }),
     auth: state,
     printQRInTerminal: true,
     syncFullHistory: false, // Memory Optimization: Do not download old chats
+    shouldSyncHistoryMessage: () => false,
     markOnlineOnConnect: false, // Memory Optimization: Do not aggressively broadcast presence
     generateHighQualityLinkPreview: false,
+    keepAliveIntervalMs: 30_000,
+    connectTimeoutMs: 60_000,
+    defaultQueryTimeoutMs: 60_000,
 
     getMessage: async () => {
       // Memory Optimization: Prevents Baileys from locally caching messages for replies
@@ -98,44 +119,54 @@ export async function connectToWhatsApp(onMessage, onReconnect, retryDelay = 500
     }
   });
 
-  sock.ev.on("messages.upsert", async ({ messages }) => {
-    const msg = messages[0];
+  sock.ev.on("messages.upsert", async ({ messages, type }) => {
+    console.log(`[WhatsApp] messages.upsert type=${type}; count=${messages?.length || 0}`);
 
-    // Ignore messages sent by the bot itself
-    if (msg.key.fromMe) return;
+    for (const msg of messages || []) {
+      try {
+        // Ignore messages sent by the bot itself
+        if (!msg?.key || msg.key.fromMe) continue;
 
-    const jid = msg.key.remoteJid;
+        const jid = msg.key.remoteJid;
+        if (!jid) continue;
 
-    // Reject groups, broadcasts, newsletters, status
-    if (
-      jid.endsWith("@g.us") ||
-      jid.endsWith("@broadcast") ||
-      jid.endsWith("@newsletter") ||
-      jid === "status@broadcast"
-    )
-      return;
+        // Reject groups, broadcasts, newsletters, status
+        if (
+          jid.endsWith("@g.us") ||
+          jid.endsWith("@broadcast") ||
+          jid.endsWith("@newsletter") ||
+          jid === "status@broadcast"
+        ) continue;
 
-    // Only accept direct DMs — PN (@s.whatsapp.net) or LID (@lid)
-    if (!jid.endsWith("@s.whatsapp.net") && !jid.endsWith("@lid")) return;
+        // Only accept direct DMs — PN (@s.whatsapp.net) or LID (@lid)
+        if (!jid.endsWith("@s.whatsapp.net") && !jid.endsWith("@lid")) continue;
 
-    if (!msg.message) return;
+        const content =
+          msg.message?.ephemeralMessage?.message ||
+          msg.message?.viewOnceMessage?.message ||
+          msg.message?.viewOnceMessageV2?.message ||
+          msg.message;
+        const text =
+          content?.conversation ||
+          content?.extendedTextMessage?.text ||
+          content?.imageMessage?.caption ||
+          content?.videoMessage?.caption;
 
-    const text =
-      msg.message.conversation || msg.message.extendedTextMessage?.text;
+        if (!text) {
+          console.log(`[WhatsApp] ignored non-text message from ${jid}`);
+          continue;
+        }
 
-    if (!text) return;
+        const pnJid = jid.endsWith("@s.whatsapp.net")
+          ? jid
+          : msg.key.remoteJidAlt || jid;
 
-    // from  = the JID we reply to (could be LID or PN — use as-is)
-    // pnJid = the phone-number JID for DB phone extraction
-    //         if primary JID is LID, remoteJidAlt should be the PN JID
-    const from = jid;
-    const pnJid = jid.endsWith("@s.whatsapp.net")
-      ? jid
-      : msg.key.remoteJidAlt || jid; // fall back to LID if no alt available
-
-    const pushName = msg.pushName || null; // WhatsApp display name
-
-    await onMessage(sock, from, pnJid, text, pushName);
+        console.log(`[WhatsApp] inbound text received from ${pnJid}`);
+        await onMessage(sock, jid, pnJid, text, msg.pushName || null);
+      } catch (err) {
+        console.error("⚠️ Failed to process incoming WhatsApp message:", err.message);
+      }
+    }
   });
 
   return sock;

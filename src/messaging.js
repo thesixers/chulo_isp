@@ -20,6 +20,9 @@ export function updateTelegramBot(bot) {
 async function sendViaWhatsApp(jid, text) {
   if (!waSock) throw new Error("WhatsApp bot not initialized");
   if (!waSock.user) throw new Error("WhatsApp socket not fully authenticated");
+  if (waSock.ws && waSock.ws.isOpen === false) {
+    throw new Error("WhatsApp socket is not open");
+  }
 
   try {
     await waSock.sendPresenceUpdate("composing", jid);
