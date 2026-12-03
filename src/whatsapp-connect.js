@@ -126,7 +126,7 @@ export async function connectToWhatsApp(onMessage, onReconnect, retryDelay = INI
     ensureWatchdog(onMessage, onReconnect);
     const { state, saveCreds } = await useMultiFileAuthState("auth");
     const version = await resolveWaVersion();
-    const logger = pino({ level: "silent" });
+    const logger = pino({ level: "debug" });
     logger.child = () => logger;
     const sock = makeWASocket({
       auth: state,
